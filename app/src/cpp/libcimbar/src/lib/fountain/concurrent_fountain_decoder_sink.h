@@ -26,12 +26,14 @@ public:
 
 	unsigned num_streams() const
 	{
-		return _decoder.num_streams();
+		std::lock_guard<std::mutex> lock(_readMutex);
+		return _numStreams;
 	}
 
 	unsigned num_done() const
 	{
-		return _decoder.num_done();
+		std::lock_guard<std::mutex> lock(_readMutex);
+		return _done.size();
 	}
 
 	std::vector<std::string> get_done() const
@@ -48,25 +50,22 @@ public:
 
 	void update_status()
 	{
-		// we call this under the writeMutex+readMutex. The `const`s are only under readMutex.
-		// just thought you ought to know
+		// Caller holds _writeMutex; readers only need the snapshot lock.
 		std::lock_guard<std::mutex> lock(_readMutex);
+		_numStreams = _decoder.num_streams();
 		_done = _decoder.get_done();
 		_progress = _decoder.get_progress();
 	}
 
 	void process()
 	{
-		if (_writeMutex.try_lock())
-		{
-			// maybe a 2nd mutex for retrieving _decoder.has_file()??
-			std::string buff;
-			while (_backlog.try_dequeue(buff))
-				_decoder << buff;
-
-			update_status();
-			_writeMutex.unlock();
-		}
+		// Every producer that enqueues must acquire the drain lock. Otherwise a
+		// producer can miss the last drain and leave its frame stranded forever.
+		std::lock_guard<std::mutex> lock(_writeMutex);
+		std::string buff;
+		while (_backlog.try_dequeue(buff))
+			_decoder << buff;
+		update_status();
 	}
 
 	bool write(const char* data, unsigned length)
@@ -89,6 +88,7 @@ protected:
 	fountain_decoder_sink _decoder;
 	moodycamel::ConcurrentQueue< std::string > _backlog;
 
+	unsigned _numStreams = 0;
 	std::vector<std::string> _done;
 	std::vector<double> _progress;
 };

@@ -56,6 +56,8 @@ public:
 	// roll forward every _bufferSize bytes
 	bool write(const char* data, unsigned length)
 	{
+		if (_finished)
+			return true;
 		while (length > 0 and good())
 		{
 			unsigned writeLen = std::min(length, (unsigned)(_buffer.size() - _buffIndex));
@@ -70,7 +72,10 @@ public:
 			{
 				bool res = decode();
 				if (res)
-					return res;
+				{
+					_finished = true;
+					return true;
+				}
 			}
 		}
 		return false;
@@ -90,4 +95,5 @@ protected:
 	std::vector<uint8_t> _buffer;
 	FountainDecoder _decoder;
 	unsigned _buffIndex = 0;
+	bool _finished = false;
 };

@@ -21,7 +21,7 @@ android {
                 cppFlags "-frtti -fexceptions -std=c++17"
                 abiFilters 'arm64-v8a'
                 arguments "-DANDROID_STL=c++_shared"
-                arguments "-DOpenCV_DIR=" + opencvsdk + "/sdk/native"
+                arguments "-DOpenCV_DIR=" + gradle.openCvSdk + "/sdk/native"
             }
         }
         setProperty("archivesBaseName", "CameraFileCopy")

@@ -31,6 +31,7 @@ public:
 			while (input.pos < input.size)
 			{
 				size_t res = ZSTD_decompressStream(_ds, &output, &input);
+				_frameComplete = (res == 0);
 				if (ZSTD_isError(res))
 				{
 					_lastError << " failed decompress? " << ZSTD_getErrorName(res);
@@ -98,6 +99,12 @@ public:
 		return !_isError and STREAM::good();
 	}
 
+	// A successful write can still end in the middle of a truncated frame.
+	bool frame_complete() const
+	{
+		return _frameComplete && !_isError;
+	}
+
 	std::string last_error() const
 	{
 		return _lastError.str();
@@ -110,6 +117,7 @@ protected:
 	std::string_view _inBuff;
 
 	bool _isError = false;
+	bool _frameComplete = false;
 	std::stringstream _lastError;
 };
 

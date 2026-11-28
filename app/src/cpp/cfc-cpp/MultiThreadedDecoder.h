@@ -10,21 +10,23 @@
 
 #include "concurrent/thread_pool.h"
 #include <opencv2/opencv.hpp>
+#include <atomic>
 #include <fstream>
 
 class MultiThreadedDecoder
 {
 public:
 	MultiThreadedDecoder(std::string data_path, int mode_val);
+	~MultiThreadedDecoder() { stop(); }
 
-	inline static clock_t count = 0;
-	inline static clock_t bytes = 0;
-	inline static clock_t perfect = 0;
-	inline static clock_t decoded = 0;
-	inline static clock_t decodeTicks = 0;
-	inline static clock_t scanned = 0;
-	inline static clock_t scanTicks = 0;
-	inline static clock_t extractTicks = 0;
+	inline static std::atomic<clock_t> count = 0;
+	inline static std::atomic<clock_t> bytes = 0;
+	inline static std::atomic<clock_t> perfect = 0;
+	inline static std::atomic<clock_t> decoded = 0;
+	inline static std::atomic<clock_t> decodeTicks = 0;
+	inline static std::atomic<clock_t> scanned = 0;
+	inline static std::atomic<clock_t> scanTicks = 0;
+	inline static std::atomic<clock_t> extractTicks = 0;
 
 	bool add(cv::Mat mat);
 
@@ -48,8 +50,8 @@ protected:
 	static unsigned fountain_chunk_size(int mode_val);
 
 protected:
-	int _modeVal;
-	int _detectedMode;
+	std::atomic<int> _modeVal;
+	std::atomic<int> _detectedMode;
 
 	Decoder _dec;
 	unsigned _numThreads;

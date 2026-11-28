@@ -1,4 +1,5 @@
 #include "MultiThreadedDecoder.h"
+#include "CompletedFiles.h"
 #include "cimb_translator/CimbDecoder.h"
 #include "cimb_translator/CimbReader.h"
 #include "encoder/Decoder.h"
@@ -22,7 +23,12 @@ using namespace cv;
 namespace {
 	std::shared_ptr<MultiThreadedDecoder> _proc;
 	std::mutex _mutex; // for _proc
-	std::set<std::string> _completed;
+	CompletedFiles _completed; // guarded by _mutex
+
+	void collectCompleted(const MultiThreadedDecoder& proc)
+	{
+		_completed.collect(proc.get_done());
+	}
 
 	unsigned _calls = 0;
 	int _transferStatus = 0;
@@ -176,7 +182,14 @@ Java_org_cimbar_camerafilecopy_MainActivity_processImageJNI(JNIEnv *env, jobject
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
 		if (!_proc or !_proc->set_mode(modeVal))
+		{
+			if (_proc)
+			{
+				_proc->stop();
+				collectCompleted(*_proc);
+			}
 			_proc = std::make_shared<MultiThreadedDecoder>(dataPath, modeVal);
+		}
 		proc = _proc;
 	}
 
@@ -208,13 +221,13 @@ Java_org_cimbar_camerafilecopy_MainActivity_processImageJNI(JNIEnv *env, jobject
 	if (proc->detected_mode()) // repurpose str for special message passing
 		result = fmt::format("/{}", proc->detected_mode());
 
-	std::vector<string> all_decodes = proc->get_done();
-	for (string& s : all_decodes)
-		if (_completed.find(s) == _completed.end())
-		{
-			_completed.insert(s);
-			result = s;
-		}
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		collectCompleted(*proc);
+		string completed = _completed.take();
+		if (!completed.empty())
+			result = completed;
+	}
 	return env->NewStringUTF(result.c_str());
 }
 
@@ -224,7 +237,10 @@ Java_org_cimbar_camerafilecopy_MainActivity_shutdownJNI(JNIEnv *env, jobject ins
 
 	std::lock_guard<std::mutex> lock(_mutex);
 	if (_proc)
+	{
 		_proc->stop();
+		collectCompleted(*_proc);
+	}
 	_proc = nullptr;
 }
 

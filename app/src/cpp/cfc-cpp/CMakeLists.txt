@@ -5,6 +5,7 @@ add_library(cfc-cpp
 
         jni.cpp
         MultiThreadedDecoder.h
+        CompletedFiles.h
 )
 
 find_library(log-lib

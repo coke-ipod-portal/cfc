@@ -1,5 +1,15 @@
 rootProject.name='CameraFileCopy'
 include ':app'
 
+// Pass -Popencvsdk=/path/to/OpenCV-android-sdk or set OPENCV_ANDROID_SDK.
+def openCvSdk = providers.gradleProperty('opencvsdk').orElse(providers.environmentVariable('OPENCV_ANDROID_SDK')).orNull
+if (!openCvSdk) {
+    throw new GradleException('Set -Popencvsdk or OPENCV_ANDROID_SDK to the OpenCV Android SDK directory')
+}
+def openCvProject = new File(openCvSdk, 'sdk')
+if (!new File(openCvProject, 'build.gradle').isFile()) {
+    throw new GradleException("OpenCV Android SDK project not found at ${openCvProject}")
+}
+gradle.ext.openCvSdk = new File(openCvSdk).absolutePath
 include ':opencv'
-project(':opencv').projectDir = new File(opencvsdk + '/sdk')
+project(':opencv').projectDir = openCvProject

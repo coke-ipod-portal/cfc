@@ -10,3 +10,18 @@ c++ -std=c++17 -Wall -Wextra -Werror -pthread \
 ```
 
 This exercises the pool on the host; it is not an Android integration test.
+
+The fountain sink regression test can also be built on an x86-64 host using
+its vendored Wirehair sources (the native architecture flag follows Wirehair's
+own CMake configuration):
+
+```sh
+c++ -std=c++17 -O1 -march=native -DZSTD_STATIC_LINKING_ONLY -pthread \
+  -Iapp/src/cpp/libcimbar/src/lib -Iapp/src/cpp/libcimbar/src/third_party_lib \
+  -Iapp/src/cpp/libcimbar/src/third_party_lib/wirehair/include \
+  -Iapp/src/cpp/libcimbar/src/third_party_lib/zstd \
+  app/src/cpp/concurrent/test/fountain_sink_test.cpp \
+  app/src/cpp/libcimbar/src/third_party_lib/wirehair/{wirehair.cpp,gf256.cpp,WirehairCodec.cpp,WirehairTools.cpp} \
+  -o /tmp/cfc-fountain-sink-test
+/tmp/cfc-fountain-sink-test
+```

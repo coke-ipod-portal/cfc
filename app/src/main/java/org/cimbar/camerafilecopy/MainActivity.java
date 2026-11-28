@@ -8,6 +8,8 @@ import org.opencv.android.CameraBridgeViewBase;
 import org.opencv.android.CameraBridgeViewBase.CvCameraViewListener2;
 
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
@@ -23,8 +25,10 @@ import androidx.core.view.GestureDetectorCompat;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -37,10 +41,16 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
 
     private CameraBridgeViewBase mOpenCvCameraView;
     private ModeSelToggle mModeSwitch;
-    private int modeVal = 0;
-    private int detectedMode = 68;
+    private volatile int modeVal = 0;
+    private volatile int detectedMode = 68;
     private String dataPath;
+    // All save queue state is confined to the UI thread.
+    private final ArrayList<String> pendingSaves = new ArrayList<>();
     private String activePath;
+    private boolean chooserOpen;
+    private boolean resumed;
+    private boolean retryDialogOpen;
+    private boolean nativeLoaded;
 
     public MainActivity() {
         Log.i(TAG, "Instantiated new " + this.getClass());
@@ -56,9 +66,11 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
         if (OpenCVLoader.initLocal()) {
             Log.i(TAG, "OpenCV loaded successfully");
             System.loadLibrary("cfc-cpp");
+            nativeLoaded = true;
         } else {
             Log.e(TAG, "OpenCV initialization failed!");
             (Toast.makeText(this, "OpenCV initialization failed!", Toast.LENGTH_LONG)).show();
+            finish();
             return;
         }
         //! [ocv_loader_init]
@@ -69,6 +81,12 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
         //! [keep_screen]
 
         this.dataPath = this.getFilesDir().getPath();
+        if (savedInstanceState != null) {
+            activePath = savedInstanceState.getString("activePath");
+            chooserOpen = savedInstanceState.getBoolean("chooserOpen");
+            ArrayList<String> saved = savedInstanceState.getStringArrayList("pendingSaves");
+            if (saved != null) pendingSaves.addAll(saved);
+        }
         //this.dataPath = this.getExternalFilesDir(null).getPath(); // for manual testing
 
         setContentView(R.layout.activity_main);
@@ -99,6 +117,7 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
     @Override
     public void onStart() {
         super.onStart();
+        if (introToast == null || mModeSwitch == null) return;
         introToast.show();
         // reset autodetect
         mModeSwitch.setChecked(false);
@@ -106,20 +125,29 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
     }
 
     @Override
-    public void onPause()
-    {
-        shutdownJNI();
+    public void onPause() {
+        resumed = false;
+        // Stop camera callbacks before tearing down the native decoder.
+        if (mOpenCvCameraView != null) mOpenCvCameraView.disableView();
+        if (nativeLoaded) shutdownJNI();
         super.onPause();
-        if (mOpenCvCameraView != null)
-            mOpenCvCameraView.disableView();
     }
 
     @Override
-    public void onResume()
-    {
+    public void onResume() {
         super.onResume();
-        if (mOpenCvCameraView != null)
-            mOpenCvCameraView.enableView();
+        resumed = true;
+        if (mOpenCvCameraView != null) mOpenCvCameraView.enableView();
+        if (activePath != null && !chooserOpen) showRetryDialog();
+        else startNextSave();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString("activePath", activePath);
+        outState.putBoolean("chooserOpen", chooserOpen);
+        outState.putStringArrayList("pendingSaves", new ArrayList<>(pendingSaves));
     }
 
     @Override
@@ -129,10 +157,9 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
 
     @Override
     public void onDestroy() {
-        shutdownJNI();
+        if (mOpenCvCameraView != null) mOpenCvCameraView.disableView();
+        if (nativeLoaded) shutdownJNI();
         super.onDestroy();
-        if (mOpenCvCameraView != null)
-            mOpenCvCameraView.disableView();
     }
 
     @Override
@@ -175,13 +202,11 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
 
         }
         else if (!res.isEmpty()) {
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType(getMimeType(res));
-            intent.putExtra(Intent.EXTRA_TITLE, res);
-            // can't get putExtra to work for extra values, so we'll save it in the class
-            this.activePath = this.dataPath + "/" + res;
-            startActivityForResult(intent, CREATE_FILE);
+            final String filename = res;
+            runOnUiThread(() -> {
+                pendingSaves.add(filename);
+                startNextSave();
+            });
         }
 
         // return processed frame for live preview
@@ -204,31 +229,78 @@ public class MainActivity extends CameraActivity implements CvCameraViewListener
         return mt;
     }
 
+    private void startNextSave() {
+        if (!resumed || activePath != null || pendingSaves.isEmpty()) return;
+        activePath = new File(dataPath, pendingSaves.remove(0)).getPath();
+        launchSaveChooser();
+    }
+
+    private void launchSaveChooser() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        String filename = new File(activePath).getName();
+        intent.setType(getMimeType(filename));
+        intent.putExtra(Intent.EXTRA_TITLE, filename);
+        chooserOpen = true;
+        try {
+            startActivityForResult(intent, CREATE_FILE);
+        } catch (ActivityNotFoundException e) {
+            chooserOpen = false;
+            Log.e(TAG, "No document picker available", e);
+            showRetryDialog();
+        }
+    }
+
+    private void showRetryDialog() {
+        if (!resumed || activePath == null || chooserOpen || retryDialogOpen) return;
+        retryDialogOpen = true;
+        new AlertDialog.Builder(this)
+            .setTitle("File not saved")
+            .setMessage("The received file is still stored in the app. Try saving it again, or discard it?")
+            .setCancelable(false)
+            .setPositiveButton("Retry", (dialog, which) -> {
+                retryDialogOpen = false;
+                launchSaveChooser();
+            })
+            .setNegativeButton("Discard", (dialog, which) -> {
+                retryDialogOpen = false;
+                if (!new File(activePath).delete())
+                    Log.w(TAG, "Could not remove received temporary file");
+                activePath = null;
+                startNextSave();
+            })
+            .show();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        if (resultCode == RESULT_OK && requestCode == CREATE_FILE) {
-            if (this.activePath == null)
-                return;
-
-            // copy this.activePath (tempfile) to the user-specified location
-            try (
-                    InputStream istream = new FileInputStream(this.activePath);
-                    OutputStream ostream = getContentResolver().openOutputStream(data.getData())
-            ) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != CREATE_FILE || activePath == null) return;
+        chooserOpen = false;
+        boolean saved = false;
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try (InputStream istream = new FileInputStream(activePath);
+                 OutputStream ostream = getContentResolver().openOutputStream(data.getData())) {
+                if (ostream == null) throw new IOException("Could not open destination");
                 byte[] buf = new byte[8192];
                 int length;
-                while ((length = istream.read(buf)) > 0) {
-                    ostream.write(buf, 0, length);
-                }
+                while ((length = istream.read(buf)) != -1) ostream.write(buf, 0, length);
                 ostream.flush();
+                // Mark success only after both streams close without error.
             } catch (Exception e) {
-                Log.e(TAG, "failed to write file " + e.toString());
-            } finally {
-                try {
-                    new File(this.activePath).delete();
-                } catch (Exception e) {}
-                this.activePath = null;
+                Log.e(TAG, "Failed to save received file", e);
+                showRetryDialog();
+                return;
             }
+            saved = true;
+        }
+        if (saved) {
+            if (!new File(activePath).delete())
+                Log.w(TAG, "Could not remove received temporary file");
+            activePath = null;
+            startNextSave();
+        } else {
+            showRetryDialog();
         }
     }
 

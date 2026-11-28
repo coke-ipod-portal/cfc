@@ -25,3 +25,11 @@ c++ -std=c++17 -O1 -march=native -DZSTD_STATIC_LINKING_ONLY -pthread \
   -o /tmp/cfc-fountain-sink-test
 /tmp/cfc-fountain-sink-test
 ```
+
+The completion queue test has no external dependencies:
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/cpp/cfc-cpp \
+  app/src/cpp/concurrent/test/completed_files_test.cpp -o /tmp/cfc-completed-files-test
+/tmp/cfc-completed-files-test
+```

@@ -15,6 +15,14 @@
 #include <unordered_map>
 #include <vector>
 
+// Plain streams are complete after close; decompressing streams must also
+// have consumed a complete zstd frame, not just a valid prefix.
+template <typename STREAM>
+bool store_frame_complete(const STREAM&) { return true; }
+
+template <typename STREAM>
+bool store_frame_complete(const cimbar::zstd_decompressor<STREAM>& stream) { return stream.frame_complete(); }
+
 template <typename OUTSTREAM>
 std::function<std::string(const std::string&, const std::vector<uint8_t>&)> write_on_store(std::string data_dir, bool log_writes=false)
 {
@@ -23,6 +31,11 @@ std::function<std::string(const std::string&, const std::vector<uint8_t>&)> writ
 		std::string file_path = fmt::format("{}/{}", data_dir, filename);
 		OUTSTREAM f(file_path, std::ios::binary);
 		f.write((char*)data.data(), data.size());
+		f.flush();
+		bool ok = f.good() && store_frame_complete(f);
+		f.close();
+		if (!ok || !f.good())
+			return std::string();
 		if (log_writes)
 			printf("%s\n", file_path.c_str());
 		return filename;
@@ -37,12 +50,17 @@ std::function<std::string(const std::string&, const std::vector<uint8_t>&)> deco
 		std::string filename = cimbar::zstd_header_check::get_filename(data.data(), data.size());
 		if (!filename.empty())
 			filename = File::basename(filename);
-		if (filename.empty())
+		if (filename.empty() || filename == "." || filename == ".." || filename.find('\0') != std::string::npos)
 			filename = fallback_name;
 
 		std::string file_path = fmt::format("{}/{}", data_dir, filename);
 		cimbar::zstd_decompressor<OUTSTREAM> f(file_path, std::ios::binary);
-		f.write((char*)data.data(), data.size());
+		bool ok = f.write((char*)data.data(), data.size()) && f.frame_complete();
+		f.flush();
+		ok = ok && f.good();
+		f.close();
+		if (!ok || !f.good())
+			return std::string();
 		if (log_writes)
 			printf("%s\n", file_path.c_str());
 		return filename;
@@ -82,6 +100,8 @@ public:
 			if (!res)
 				return false;
 			std::string filename = _onStore(get_filename(md), *res);
+			if (filename.empty())
+				return false;
 			mark_done(md, filename);
 		}
 		return true;
@@ -162,7 +182,8 @@ public:
 		// store() will call mark_done() afterwards
 		// -- and the assembled file will be dropped from RAM.
 		// but if no callback is provided, you can do something else.
-		store(md, s);
+		if (!store(md, s))
+			return -13; // leave the recovered stream available for a later retry
 		return (int64_t)0 + md.id();
 	}
 
@@ -190,7 +211,8 @@ public:
 
 		fountain_decoder_stream& s = p->second;
 		bool res = s.recover(data, size);
-		mark_done(md, get_filename(md));
+		if (res)
+			mark_done(md, get_filename(md));
 		return res;
 	}
 

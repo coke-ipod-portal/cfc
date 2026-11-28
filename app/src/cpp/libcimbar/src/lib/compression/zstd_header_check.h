@@ -17,7 +17,7 @@ public:
 		std::string res;
 		res.resize(500, '\0');
 		size_t sz = ZSTD_readSkippableFrame(res.data(), res.size(), nullptr, data, len);
-		if (sz <= 1)
+		if (ZSTD_isError(sz) || sz <= 1)
 			return "";
 
 		switch (res[0])
